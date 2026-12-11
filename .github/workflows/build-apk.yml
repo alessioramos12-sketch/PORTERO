@@ -1,0 +1,45 @@
+name: Crear APK de PORTERO
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'GuardametaAndroid_proyecto.zip'
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Preparar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Android
+        uses: android-actions/setup-android@v3
+
+      - name: Preparar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Descomprimir proyecto
+        run: |
+          unzip GuardametaAndroid_proyecto.zip -d android-src
+
+      - name: Compilar APK
+        run: |
+          cd android-src/GuardametaAndroid
+          gradle assembleDebug
+
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PORTERO-APK
+          path: android-src/GuardametaAndroid/app/build/outputs/apk/debug/app-debug.apk
