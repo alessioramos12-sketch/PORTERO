@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>¡GUARDAMETA! - Fútbol 3D</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#101820;color:#fff;font-family:system-ui,Arial;overflow:hidden;touch-action:none}
+  #wrap{height:100dvh;display:flex;flex-direction:column;max-width:900px;margin:auto}
+  header{padding:9px 14px;display:flex;justify-content:space-between;align-items:center;background:#172633}
+  header strong{font-size:20px;letter-spacing:1px;color:#ffe36e}
+  #score{font-weight:800;font-size:17px}
+  #game{position:relative;flex:1;min-height:0;background:#287d3e}
+  canvas{width:100%;height:100%;display:block}
+  #hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;pointer-events:none}
+  .pill{background:#07130dcc;border:1px solid #ffffff55;border-radius:20px;padding:6px 10px;font-size:12px;font-weight:700}
+  #message{position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);background:#06130ddd;border:1px solid #ffffff55;border-radius:14px;padding:12px 18px;text-align:center;font-weight:800;max-width:85%;pointer-events:none}
+  #controls{background:#14232d;padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;gap:10px;align-items:center}
+  .cluster{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,42px);gap:4px}
+  button{border:0;border-radius:12px;background:#263d4d;color:white;font-size:14px;font-weight:800;min-height:40px;padding:8px 12px;box-shadow:inset 0 -3px #0004}
+  button:active,button.active{background:#e4ad27;color:#17202a;transform:translateY(1px)}
+  .move{font-size:20px;padding:0}
+  #up{grid-column:2} #left{grid-column:1;grid-row:2} #down{grid-column:2;grid-row:2} #right{grid-column:3;grid-row:2}
+  .actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+  .action{min-width:68px}
+  #shoot{background:#d94b3d} #dive{background:#2687d8} #switch{background:#e4ad27;color:#15202a}
+  @media(min-width:650px){.cluster{grid-template-columns:repeat(3,58px);grid-template-rows:repeat(2,48px)}button{font-size:15px}}
+</style>
+</head>
+<body>
+<div id="wrap">
+<header><strong>🥅 ¡GUARDAMETA!</strong><div id="score">GOLES 0 · ATAJADAS 0</div></header>
+<div id="game">
+ <canvas id="c"></canvas>
+ <div id="hud"><div class="pill" id="modeLabel">MODO: DELANTERO</div><div class="pill" id="round">TIRO 1 / 5</div></div>
+ <div id="message">¡A jugar!<br><small>Muévete y dispara. También puedes cambiar a portero.</small></div>
+</div>
+<div id="controls">
+ <div class="cluster">
+  <button class="move" id="up">▲</button><button class="move" id="left">◀</button><button class="move" id="down">▼</button><button class="move" id="right">▶</button>
+ </div>
+ <div class="actions">
+  <button class="action" id="switch">CAMBIAR<br>MODO</button>
+  <button class="action" id="shoot">⚽ TIRAR</button>
+  <button class="action" id="dive">🧤 LANZAR</button>
+ </div>
+</div>
+</div>
+<script>
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=800,H=520,dpr=1;
+function resize(){const r=canvas.getBoundingClientRect();dpr=Math.min(devicePixelRatio||1,2);W=r.width;H=r.height;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+new ResizeObserver(resize).observe(canvas);resize();
+let mode='striker', goals=0,saves=0,shot=1,player={x:.5,y:.76},keeper={x:.5,y:.28,dive:0},ball=null,keeperDive=0,enemy={x:.5},messageTimer=0,gameMsg='¡A jugar!';
+const keys={}; let last=performance.now(),roundDone=false;
+function show(t,sub=''){ $('message').innerHTML=t+(sub?'<br><small>'+sub+'</small>':'');$('message').style.display='block';messageTimer=1500;}
+function updateHud(){$('score').textContent=`GOLES ${goals} · ATAJADAS ${saves}`;$('round').textContent=`TIRO ${Math.min(shot,5)} / 5`;$('modeLabel').textContent='MODO: '+(mode==='striker'?'DELANTERO':'PORTERO');}
+function field(){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#328d49');g.addColorStop(1,'#17612f');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // perspective pitch
+ ctx.fillStyle='#ffffff0b';for(let i=0;i<8;i++){let y=H*.34+i*H*.095;ctx.fillRect(0,y,W,H*.045)}
+ ctx.strokeStyle='#ffffffaa';ctx.lineWidth=2;
+ ctx.beginPath();ctx.moveTo(W*.08,H*.08);ctx.lineTo(W*.92,H*.08);ctx.lineTo(W*.99,H);ctx.moveTo(W*.92,H*.08);ctx.lineTo(W*.08,H*.08);ctx.lineTo(W*.01,H);ctx.stroke();
+ // penalty box
+ ctx.beginPath();ctx.moveTo(W*.27,H*.12);ctx.lineTo(W*.73,H*.12);ctx.lineTo(W*.86,H*.52);ctx.lineTo(W*.14,H*.52);ctx.closePath();ctx.stroke();
+ ctx.beginPath();ctx.ellipse(W*.5,H*.45,W*.13,H*.055,0,0,Math.PI*2);ctx.stroke();
+ // goal
+ let gx=W*.32,gy=H*.07,gw=W*.36,gh=H*.15;
+ ctx.fillStyle='#dce5e8';ctx.fillRect(gx,gy,gw,gh);
+ ctx.fillStyle='#172b35';ctx.fillRect(gx+4,gy+4,gw-8,gh-4);
+ ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(gx,gy,gw,gh);
+ ctx.strokeStyle='#ffffff66';ctx.lineWidth=1;
+ for(let i=1;i<9;i++){let x=gx+gw*i/9;ctx.beginPath();ctx.moveTo(x,gy+4);ctx.lineTo(x,gy+gh);ctx.stroke()}
+ for(let i=1;i<4;i++){let y=gy+gh*i/4;ctx.beginPath();ctx.moveTo(gx+3,y);ctx.lineTo(gx+gw-3,y);ctx.stroke()}
+}
+function person(x,y,color,scale=1,pose='run'){
+ const px=x*W,py=y*H,s=scale*Math.max(.7,W/700);
+ ctx.save();ctx.translate(px,py);ctx.scale(s,s);
+ ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(0,22,18,6,0,0,Math.PI*2);ctx.fill();
+ // legs
+ ctx.strokeStyle='#18212b';ctx.lineWidth=7;ctx.lineCap='round';
+ let swing=pose==='run'?Math.sin(performance.now()/100)*5:0;
+ ctx.beginPath();ctx.moveTo(-5,7);ctx.lineTo(-8+swing,20);ctx.moveTo(5,7);ctx.lineTo(8-swing,20);ctx.stroke();
+ // torso and arms
+ ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(-11,-17,22,27,6);ctx.fill();
+ ctx.strokeStyle=color;ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(-9,-10);ctx.lineTo(-17,2);ctx.moveTo(9,-10);ctx.lineTo(17,2);ctx.stroke();
+ // head
+ ctx.fillStyle='#e9b58b';ctx.beginPath();ctx.arc(0,-25,9,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#202b32';ctx.beginPath();ctx.arc(0,-29,9,Math.PI,Math.PI*2);ctx.fill();
+ ctx.restore();
+}
+function drawBall(x,y,r=9){ctx.save();ctx.translate(x*W,y*H);ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(3,7,r*1.1,r*.45,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#20252a';ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle='#20252a';for(let i=0;i<5;i++){let a=i*Math.PI*2/5;ctx.beginPath();ctx.arc(Math.cos(a)*r*.48,Math.sin(a)*r*.48,r*.19,0,Math.PI*2);ctx.fill()}ctx.restore()}
+function draw(){
+ field();
+ if(mode==='striker'){
+   // keeper in goal
+   person(enemy.x,.20,'#e6c23b',.95,'idle');
+   // striker
+   person(player.x,player.y,'#e8e8e8',1.18,'run');
+   if(!ball)drawBall(player.x,player.y+.045,9);
+ } else {
+   // opponent striker
+   person(.5,.77,'#d74c3c',1.15,'idle');
+   person(keeper.x,keeper.y,'#39a4e8',1.18,keeperDive?'idle':'run');
+ }
+ if(ball)drawBall(ball.x,ball.y,ball.r||9);
+ // vignette
+ const v=ctx.createRadialGradient(W/2,H/2,H*.2,W/2,H/2,H*.8);v.addColorStop(0,'#0000');v.addColorStop(1,'#00100835');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+}
+function resetShot(){ball=null;roundDone=false;player={x:.5,y:.76};enemy={x:.5};keeper={x:.5,y:.28,dive:0};keeperDive=0;updateHud();}
+function finish(isGoal){if(roundDone)return;roundDone=true;if(isGoal){goals++;show('⚽ ¡GOOOOL!','¡Buen disparo!')}else{saves++;show('🧤 ¡ATAJADÓN!','El arquero la sacó.')}updateHud();setTimeout(()=>{shot++;if(shot>5){show(`🏆 FINAL: ${goals} goles · ${saves} atajadas`,'Toca CAMBIAR MODO para seguir jugando');shot=1;goals=0;saves=0;}resetShot();},1250)}
+function shoot(){
+ if(mode==='striker'&&!ball&&!roundDone){let targetX=Math.max(.34,Math.min(.66,player.x+(keys.left?-.10:keys.right?.10:0)));ball={x:player.x,y:player.y-.02,vx:(targetX-.5)*.025,vy:-.018,kind:'shot',r:10};show('¡DISPARO!','');}
+ else if(mode==='keeper'&&!ball&&!roundDone){ball={x:.5,y:.73,vx:(Math.random()-.5)*.006,vy:-.017,kind:'incoming',r:10};show('¡VIENE EL TIRO!','Lánzate a un lado');}
+}
+function dive(dir){if(mode==='keeper'){keeper.x=Math.max(.29,Math.min(.71,keeper.x+dir*.16));keeperDive=18;keeper.y=.30;setTimeout(()=>keeperDive=0,450)}else{player.x=Math.max(.12,Math.min(.88,player.x+dir*.10));}}
+function switchMode(){mode=mode==='striker'?'keeper':'striker';resetShot();show(mode==='striker'?'⚽ MODO DELANTERO':'🧤 MODO PORTERO',mode==='striker'?'Muévete y pulsa TIRAR':'Espera el tiro y pulsa LANZAR');updateHud();}
+function step(dt){
+ if(messageTimer>0){messageTimer-=dt;if(messageTimer<=0)$('message').style.display='none'}
+ if(mode==='striker'&&!ball){let speed=.00024*dt;if(keys.left)player.x-=speed*60;if(keys.right)player.x+=speed*60;if(keys.up)player.y-=speed*60;if(keys.down)player.y+=speed*60;player.x=Math.max(.12,Math.min(.88,player.x));player.y=Math.max(.58,Math.min(.88,player.y));}
+ if(mode==='keeper'&&ball===null&&!roundDone){/* ready */}
+ if(ball){
+  ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.vy*=1.0003;
+  if(ball.kind==='shot'){
+   let keeperX=enemy.x+(ball.x-.5)*.15;
+   if(ball.y<.25&&ball.y>.10&&Math.abs(ball.x-keeperX)<.085){finish(false)}
+   else if(ball.y<.07||ball.x<.25||ball.x>.75){finish(true)}
+  }else{
+   let inReach=Math.abs(ball.x-keeper.x)<.095&&ball.y<.38&&ball.y>.20;
+   if(inReach&&keeperDive){finish(false)}
+   else if(ball.y<.10){finish(true)}
+  }
+ }
+}
+function loop(now){let dt=Math.min(40,now-last);last=now;step(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+function bindHold(id,key){let b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();keys[key]=true;b.classList.add('active')});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>{keys[key]=false;b.classList.remove('active')}));}
+bindHold('left','left');bindHold('right','right');bindHold('up','up');bindHold('down','down');
+$('shoot').addEventListener('pointerdown',e=>{e.preventDefault();shoot()});
+$('dive').addEventListener('pointerdown',e=>{e.preventDefault();if(mode==='keeper'){let rect=canvas.getBoundingClientRect();let side=ball?(ball.x<keeper.x?-1:1):(keeper.x>.5?-1:1);dive(side);if(ball&&Math.abs(ball.x-keeper.x)<.25)setTimeout(()=>{if(ball&&!roundDone&&ball.y<.42)finish(false)},120)}else shoot()});
+$('switch').addEventListener('click',switchMode);
+window.addEventListener('keydown',e=>{let k={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',' ':'shoot'}[e.key];if(k){e.preventDefault();if(k==='shoot')shoot();else keys[k]=true}});
+window.addEventListener('keyup',e=>{let k={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[e.key];if(k)keys[k]=false});
+updateHud();show('¡Bienvenido a GUARDAMETA!','Muévete con las flechas y prueba los dos modos.');
+</script>
+</body></html>
